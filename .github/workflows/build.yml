@@ -1,5 +1,5 @@
 
-name: Extract & Build GCam Go APK
+name: GCam Go - Extract & Build Debug APK
 
 on:
   workflow_dispatch:
@@ -16,38 +16,65 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Extract ZIP
         run: |
           mkdir -p project
           unzip -o "gcam go.zip" -d project
 
-      - name: Locate Gradle Project
+      - name: Locate Android Project
         run: |
-          PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -n 1)
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle project not found!"
+          echo "Searching Android project..."
+
+          GRADLE_FILE=$(find project -type f \( \
+            -name settings.gradle \
+            -o -name settings.gradle.kts \
+          \) | head -n 1)
+
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "ERROR: settings.gradle not found!"
+            find project -maxdepth 4 -type f | head -100
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT_DIR")" >> $GITHUB_ENV
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          PROJECT_DIR=$(dirname "$GRADLE_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Prepare Gradle Wrapper
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ ! -f gradlew ]; then
+            echo "Gradle wrapper missing. Generating wrapper..."
+
+            GRADLE_VERSION=8.7
+
+            sudo apt-get update
+            sudo apt-get install -y gradle
+
+            gradle wrapper --gradle-version $GRADLE_VERSION
+          fi
+
+          chmod +x gradlew
 
       - name: Build Debug APK
         run: |
           cd "$PROJECT_DIR"
-          chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: GCam-Go-Debug-APK
-          path: project/**/build/outputs/apk/debug/*.apk
+          path: |
+            project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
