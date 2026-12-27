@@ -1,5 +1,5 @@
 
-name: GCam Go - Extract & Build Debug APK
+name: GCam Go Auto Build
 
 on:
   workflow_dispatch:
@@ -8,59 +8,58 @@ on:
       - 'gcam go.zip'
       - '.github/workflows/build.yml'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Extract ZIP
         run: |
           mkdir -p project
           unzip -o "gcam go.zip" -d project
 
-      - name: Locate Android Project
+      - name: Find Gradle Project
+        shell: bash
         run: |
-          echo "Searching Android project..."
+          SETTINGS=$(find project -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            | head -n 1)
 
-          GRADLE_FILE=$(find project -type f \( \
-            -name settings.gradle \
-            -o -name settings.gradle.kts \
-          \) | head -n 1)
-
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "ERROR: settings.gradle not found!"
-            find project -maxdepth 4 -type f | head -100
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle tidak ditemukan"
+            find project -maxdepth 5 -type f | head -150
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLE_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
-          echo "Project found: $PROJECT_DIR"
+          echo "Project: $DIR"
+          ls -la "$DIR"
 
-      - name: Prepare Gradle Wrapper
+      - name: Prepare Gradle
         run: |
           cd "$PROJECT_DIR"
 
           if [ ! -f gradlew ]; then
-            echo "Gradle wrapper missing. Generating wrapper..."
-
-            GRADLE_VERSION=8.7
+            echo "Gradle wrapper tidak tersedia."
 
             sudo apt-get update
             sudo apt-get install -y gradle
 
-            gradle wrapper --gradle-version $GRADLE_VERSION
+            gradle wrapper
           fi
 
           chmod +x gradlew
@@ -68,13 +67,25 @@ jobs:
       - name: Build Debug APK
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Collect APK
+        run: |
+          mkdir -p output
+
+          find project -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            -exec cp {} output/ \;
+
+          if [ -z "$(ls -A output)" ]; then
+            echo "ERROR: APK tidak ditemukan"
+            exit 1
+          fi
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: GCam-Go-Debug-APK
-          path: |
-            project/**/build/outputs/apk/debug/*.apk
+          name: GCam-Go-Debug
+          path: output/*.apk
           if-no-files-found: error
           retention-days: 14
